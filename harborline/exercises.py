@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from harborline.carriers import carrier_status_url, lookup_carrier
+from harborline.statuses import normalize_carrier_status
 
 
 def exercise_legacy_carrier_lookups() -> None:
@@ -21,6 +22,24 @@ def exercise_legacy_carrier_lookups() -> None:
             )
 
 
+def exercise_canonical_status_mapping() -> None:
+    """Drive the webhook status path used by tracking page updates."""
+    samples = (
+        ("In Transit", "in_transit"),
+        ("Out for Delivery", "out_for_delivery"),
+        ("Delivered", "delivered"),
+        ("Clearance Delay", "exception"),
+        ("", "unknown"),
+    )
+    for raw, expected in samples:
+        got = normalize_carrier_status(raw)
+        if got != expected:
+            raise ValueError(
+                f"status mapping mismatch for {raw!r}: expected {expected!r}, got {got!r}"
+            )
+
+
 EXERCISES = [
     exercise_legacy_carrier_lookups,
+    exercise_canonical_status_mapping,
 ]
