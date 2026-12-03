@@ -1,16 +1,14 @@
 """Carrier registry lookups for shipment status polling.
 
-After the CARRIER_REGISTRY remap deploy, registry keys use lowercase snake_case
-(e.g. ``fedex_express``). Shipments in the DB still store legacy codes
-(``FEDEX_EXPRESS``, ``UPS_GROUND``, ``DHL_*``). Lookups must resolve those
-legacy codes through an alias map before hitting the registry.
+Registry keys are lowercase snake_case (e.g. ``fedex_express``). Call sites
+should pass canonical keys; lookup is a straight registry read.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-# New-style registry keys introduced by the remap deploy.
+# Canonical registry keys (lowercase snake_case).
 CARRIER_REGISTRY: dict[str, dict[str, Any]] = {
     "fedex_express": {
         "name": "FedEx Express",
@@ -38,41 +36,18 @@ CARRIER_REGISTRY: dict[str, dict[str, Any]] = {
     },
 }
 
-# Legacy shipment codes still stored in the DB after the remap.
-LEGACY_CARRIER_ALIASES: dict[str, str] = {
-    "FEDEX_EXPRESS": "fedex_express",
-    "FEDEX_GROUND": "fedex_ground",
-    "UPS_GROUND": "ups_ground",
-    "UPS_NEXT_DAY": "ups_next_day",
-    "DHL_EXPRESS": "dhl_express",
-    "DHL_ECOMMERCE": "dhl_ecommerce",
-}
-
 
 def normalize_carrier_code(code: str) -> str:
-    """Map a shipment carrier code to the current registry key.
-
-    Accepts both legacy uppercase codes and already-remapped keys.
-    """
+    """Return ``code`` when it is a known registry key."""
     if not code:
         raise ValueError("carrier code must be a non-empty string")
     if code in CARRIER_REGISTRY:
         return code
-    alias = LEGACY_CARRIER_ALIASES.get(code)
-    if alias is not None:
-        return alias
-    # Soft normalize: FEDEX_EXPRESS-style -> fedex_express
-    soft = code.strip().lower()
-    if soft in CARRIER_REGISTRY:
-        return soft
-    raise KeyError(
-        f"{code!r} not found in CARRIER_REGISTRY after deploy; "
-        f"legacy code {code!r} no longer resolves"
-    )
+    raise KeyError(f"{code!r} not found in CARRIER_REGISTRY")
 
 
 def lookup_carrier(code: str) -> dict[str, Any]:
-    """Return the registry entry for ``code``, resolving legacy aliases."""
+    """Return the registry entry for a canonical carrier code."""
     key = normalize_carrier_code(code)
     entry = CARRIER_REGISTRY[key]
     endpoint = entry.get("endpoint")
@@ -85,5 +60,5 @@ def lookup_carrier(code: str) -> dict[str, Any]:
 
 
 def carrier_status_url(code: str) -> str:
-    """Return the HTTPS status endpoint for a carrier code (legacy-safe)."""
+    """Return the HTTPS status endpoint for a canonical carrier code."""
     return str(lookup_carrier(code)["endpoint"])
