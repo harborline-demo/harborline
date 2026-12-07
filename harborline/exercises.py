@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from harborline.carriers import carrier_status_url, lookup_carrier
 from harborline.statuses import normalize_carrier_status
+from harborline.webhooks import dedupe_webhook_events, timeline_statuses
 
 
 def exercise_legacy_carrier_lookups() -> None:
@@ -39,7 +40,42 @@ def exercise_canonical_status_mapping() -> None:
             )
 
 
+def exercise_webhook_event_dedupe() -> None:
+    """Drive the production webhook ingest path used by the tracking timeline.
+
+    Carriers redeliver scan events using their native ``id`` field. Deduping
+    must collapse replays without failing on payload shape.
+    """
+    events = [
+        {
+            "carrier": "fedex_express",
+            "tracking_number": "794612345678",
+            "id": "scan-001",
+            "status": "In Transit",
+        },
+        {
+            "carrier": "fedex_express",
+            "tracking_number": "794612345678",
+            "id": "scan-001",
+            "status": "In Transit",
+        },
+        {
+            "carrier": "fedex_express",
+            "tracking_number": "794612345678",
+            "id": "scan-002",
+            "status": "Out for Delivery",
+        },
+    ]
+    deduped = dedupe_webhook_events(events)
+    if len(deduped) != 2:
+        raise ValueError(f"expected 2 unique events after dedupe, got {len(deduped)}")
+    statuses = timeline_statuses(events)
+    if statuses != ["in_transit", "out_for_delivery"]:
+        raise ValueError(f"unexpected timeline statuses: {statuses!r}")
+
+
 EXERCISES = [
     exercise_legacy_carrier_lookups,
     exercise_canonical_status_mapping,
+    exercise_webhook_event_dedupe,
 ]
