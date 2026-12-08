@@ -10,3 +10,6 @@ Harborline signal note (claude).
 # Claude friction note 4
 
 Harborline signal note (claude).
+# Claude friction note 5
+
+Harborline signal note (claude).
