@@ -65,3 +65,37 @@ def test_timeline_skips_duplicate_adjacent_canonical_status() -> None:
 def test_missing_required_fields_raise() -> None:
     with pytest.raises(KeyError):
         webhook_event_key({"carrier": "ups_ground", "tracking_number": "1Z"})
+
+
+def test_native_carrier_id_field_is_accepted() -> None:
+    """Native carrier webhooks send ``id``; dedupe must not KeyError on event_id."""
+    native = {
+        "carrier": "fedex_express",
+        "tracking_number": "794612345678",
+        "id": "scan-001",
+        "status": "In Transit",
+    }
+    replay = dict(native)
+    follow_up = {
+        "carrier": "fedex_express",
+        "tracking_number": "794612345678",
+        "id": "scan-002",
+        "status": "Out for Delivery",
+    }
+    assert webhook_event_key(native) == "fedex_express:794612345678:scan-001"
+    assert dedupe_webhook_events([native, replay, follow_up]) == [native, follow_up]
+    assert timeline_statuses([native, replay, follow_up]) == [
+        "in_transit",
+        "out_for_delivery",
+    ]
+
+
+def test_event_id_preferred_over_native_id() -> None:
+    event = {
+        "carrier": "ups_ground",
+        "tracking_number": "1Z999",
+        "event_id": "canonical-1",
+        "id": "native-ignored",
+        "status": "In Transit",
+    }
+    assert webhook_event_key(event) == "ups_ground:1Z999:canonical-1"

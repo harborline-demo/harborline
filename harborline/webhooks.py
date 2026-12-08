@@ -13,13 +13,16 @@ def webhook_event_key(event: dict) -> str:
     """Return a stable idempotency key for a carrier webhook event.
 
     Format: ``carrier:tracking_number:event_id``.
+
+    Accepts either Harborline's ``event_id`` field or the native carrier
+    scan identifier ``id`` (FedEx/UPS/DHL redeliveries use ``id``).
     """
     carrier = str(event["carrier"]).strip().lower()
     tracking = str(event["tracking_number"]).strip()
-    # Production carrier payloads commonly send the scan identifier as ``id``.
-    # Happy-path callers (and unit tests) pass ``event_id``; ingest of native
-    # payloads that only include ``id`` still needs to resolve here.
-    event_id = str(event["event_id"]).strip()
+    raw_id = event.get("event_id", event.get("id"))
+    if raw_id is None:
+        raise KeyError("event_id")
+    event_id = str(raw_id).strip()
     if not carrier or not tracking or not event_id:
         raise ValueError("webhook event missing carrier, tracking_number, or event id")
     return f"{carrier}:{tracking}:{event_id}"
