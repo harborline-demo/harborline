@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
+from harborline.berths import BerthWindow, assign_berth
 from harborline.carriers import carrier_status_url, lookup_carrier
 from harborline.statuses import normalize_carrier_status
 from harborline.webhooks import dedupe_webhook_events, timeline_statuses
@@ -74,8 +77,28 @@ def exercise_webhook_event_dedupe() -> None:
         raise ValueError(f"unexpected timeline statuses: {statuses!r}")
 
 
+def exercise_berth_window_assignment() -> None:
+    """Drive the berth scheduler with a standard back-to-back vessel turnaround."""
+    morning = BerthWindow(
+        berth_id="BERTH-4",
+        vessel_id="MV-PACIFIC",
+        start=datetime(2026, 12, 9, 8, 0, tzinfo=timezone.utc),
+        end=datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc),
+    )
+    afternoon = BerthWindow(
+        berth_id="BERTH-4",
+        vessel_id="MV-HORIZON",
+        start=datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc),
+        end=datetime(2026, 12, 9, 16, 0, tzinfo=timezone.utc),
+    )
+    schedule = assign_berth([morning], afternoon)
+    if len(schedule) != 2:
+        raise ValueError(f"expected 2 scheduled berth windows, got {len(schedule)}")
+
+
 EXERCISES = [
     exercise_legacy_carrier_lookups,
     exercise_canonical_status_mapping,
     exercise_webhook_event_dedupe,
+    exercise_berth_window_assignment,
 ]
