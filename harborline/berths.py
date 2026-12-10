@@ -32,7 +32,7 @@ def windows_overlap(first: BerthWindow, second: BerthWindow) -> bool:
     """Return True if two berth windows on the same berth overlap in time."""
     if first.berth_id != second.berth_id:
         return False
-    return first.start <= second.end and second.start <= first.end
+    return first.start < second.end and second.start < first.end
 
 
 def find_conflicting_windows(

@@ -53,3 +53,14 @@ def test_invalid_window_end_before_or_equal_start_raises() -> None:
 
     with pytest.raises(ValueError, match="must be after"):
         BerthWindow("BERTH-1", "MV-ATLAS", _utc(14), _utc(12))
+
+
+def test_back_to_back_windows_sharing_boundary_allowed() -> None:
+    first = BerthWindow("BERTH-4", "MV-PACIFIC", _utc(8), _utc(12))
+    second = BerthWindow("BERTH-4", "MV-HORIZON", _utc(12), _utc(16))
+
+    assert not windows_overlap(first, second)
+    assert not windows_overlap(second, first)
+    assert find_conflicting_windows([first], second) == []
+    schedule = assign_berth([first], second)
+    assert schedule == [first, second]
