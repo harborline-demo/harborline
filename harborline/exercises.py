@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from harborline.berths import BerthWindow, assign_berth
+from harborline.berths import BerthWindow, assign_berth, check_berth_assignment
 from harborline.carriers import carrier_status_url, lookup_carrier
 from harborline.statuses import normalize_carrier_status
 from harborline.webhooks import dedupe_webhook_events, timeline_statuses
@@ -94,6 +94,18 @@ def exercise_berth_window_assignment() -> None:
     schedule = assign_berth([morning], afternoon)
     if len(schedule) != 2:
         raise ValueError(f"expected 2 scheduled berth windows, got {len(schedule)}")
+
+    overlapping = BerthWindow(
+        berth_id="BERTH-4",
+        vessel_id="MV-CORAL",
+        start=datetime(2026, 12, 9, 10, 0, tzinfo=timezone.utc),
+        end=datetime(2026, 12, 9, 13, 0, tzinfo=timezone.utc),
+    )
+    preflight = check_berth_assignment(schedule, overlapping)
+    if preflight.allowed or len(preflight.conflicts) != 2:
+        raise ValueError(
+            f"expected preflight overlap rejection with 2 conflicts, got {preflight!r}"
+        )
 
 
 EXERCISES = [

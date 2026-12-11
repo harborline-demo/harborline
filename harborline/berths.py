@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Iterable
 
 
@@ -21,6 +21,10 @@ class BerthWindow:
     end: datetime
 
     def __post_init__(self) -> None:
+        if (self.start.tzinfo is None) != (self.end.tzinfo is None):
+            raise ValueError(
+                "berth window start and end must both be timezone-aware or both be naive"
+            )
         if self.end <= self.start:
             raise ValueError(
                 f"berth window end ({self.end.isoformat()}) must be after "
@@ -28,39 +32,133 @@ class BerthWindow:
             )
 
 
-def windows_overlap(first: BerthWindow, second: BerthWindow) -> bool:
-    """Return True if two berth windows on the same berth overlap in time."""
+@dataclass(frozen=True)
+class AssignmentCheck:
+    """Result of checking whether a candidate berth assignment can proceed."""
+
+    allowed: bool
+    conflicts: tuple[BerthWindow, ...] = ()
+    reason: str | None = None
+
+
+def _time_ranges_overlap(
+    first: BerthWindow,
+    second: BerthWindow,
+    min_turnaround: timedelta = timedelta(0),
+) -> bool:
+    if min_turnaround < timedelta(0):
+        raise ValueError("min_turnaround must be non-negative")
+    return (
+        first.start < second.end + min_turnaround
+        and second.start < first.end + min_turnaround
+    )
+
+
+def windows_overlap(
+    first: BerthWindow,
+    second: BerthWindow,
+    *,
+    min_turnaround: timedelta = timedelta(0),
+) -> bool:
+    """Return True if two berth windows on the same berth overlap in time.
+
+    When ``min_turnaround`` is positive, windows separated by less than that
+    duration are also treated as overlapping.
+    """
     if first.berth_id != second.berth_id:
         return False
-    return first.start < second.end and second.start < first.end
+    return _time_ranges_overlap(first, second, min_turnaround=min_turnaround)
+
+
+def vessels_conflict(first: BerthWindow, second: BerthWindow) -> bool:
+    """Return True if the same vessel is scheduled for overlapping windows."""
+    if first.vessel_id != second.vessel_id:
+        return False
+    return _time_ranges_overlap(first, second)
 
 
 def find_conflicting_windows(
     existing: Iterable[BerthWindow],
     candidate: BerthWindow,
+    *,
+    min_turnaround: timedelta = timedelta(0),
 ) -> list[BerthWindow]:
-    """Return all existing berth windows that conflict with ``candidate``."""
-    return [window for window in existing if windows_overlap(window, candidate)]
+    """Return all existing berth windows that conflict with ``candidate``.
+
+    A conflict occurs when an existing window overlaps ``candidate`` on the same
+    berth (respecting ``min_turnaround``) or schedules the same vessel during an
+    overlapping time range.
+    """
+    return [
+        window
+        for window in existing
+        if windows_overlap(window, candidate, min_turnaround=min_turnaround)
+        or vessels_conflict(window, candidate)
+    ]
+
+
+def check_berth_assignment(
+    existing: Iterable[BerthWindow],
+    candidate: BerthWindow,
+    *,
+    min_turnaround: timedelta = timedelta(0),
+) -> AssignmentCheck:
+    """Run a non-raising pre-flight overlap check before assigning a vessel."""
+    conflicts = tuple(
+        find_conflicting_windows(existing, candidate, min_turnaround=min_turnaround)
+    )
+    if not conflicts:
+        return AssignmentCheck(allowed=True)
+
+    first = conflicts[0]
+    if first.berth_id == candidate.berth_id:
+        reason = (
+            f"berth {candidate.berth_id} is already assigned to {first.vessel_id} "
+            f"from {first.start.isoformat()} to {first.end.isoformat()}; "
+            f"cannot assign {candidate.vessel_id} "
+            f"({candidate.start.isoformat()} to {candidate.end.isoformat()})"
+        )
+    else:
+        reason = (
+            f"vessel {candidate.vessel_id} is already assigned to berth {first.berth_id} "
+            f"from {first.start.isoformat()} to {first.end.isoformat()}; "
+            f"cannot double-book at berth {candidate.berth_id} "
+            f"({candidate.start.isoformat()} to {candidate.end.isoformat()})"
+        )
+    return AssignmentCheck(allowed=False, conflicts=conflicts, reason=reason)
+
+
+def detect_schedule_overlaps(
+    windows: Iterable[BerthWindow],
+    *,
+    min_turnaround: timedelta = timedelta(0),
+) -> list[tuple[BerthWindow, BerthWindow]]:
+    """Return all conflicting window pairs within a schedule."""
+    items = list(windows)
+    overlaps: list[tuple[BerthWindow, BerthWindow]] = []
+    for idx, first in enumerate(items):
+        for second in items[idx + 1 :]:
+            if windows_overlap(first, second, min_turnaround=min_turnaround) or vessels_conflict(
+                first, second
+            ):
+                overlaps.append((first, second))
+    return overlaps
 
 
 def assign_berth(
     existing: Iterable[BerthWindow],
     candidate: BerthWindow,
+    *,
+    min_turnaround: timedelta = timedelta(0),
 ) -> list[BerthWindow]:
     """Validate and append a candidate vessel assignment to the berth schedule.
 
     Raises ``BerthConflictError`` if ``candidate`` overlaps any existing window
-    on the same berth.
+    on the same berth or double-books the same vessel.
     """
     schedule = list(existing)
-    conflicts = find_conflicting_windows(schedule, candidate)
-    if conflicts:
-        conflict = conflicts[0]
-        raise BerthConflictError(
-            f"berth {candidate.berth_id} is already assigned to {conflict.vessel_id} "
-            f"from {conflict.start.isoformat()} to {conflict.end.isoformat()}; "
-            f"cannot assign {candidate.vessel_id} "
-            f"({candidate.start.isoformat()} to {candidate.end.isoformat()})"
-        )
+    check = check_berth_assignment(schedule, candidate, min_turnaround=min_turnaround)
+    if not check.allowed:
+        raise BerthConflictError(check.reason or "berth window conflict")
     schedule.append(candidate)
     return schedule

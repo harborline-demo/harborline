@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
 from harborline.berths import (
+    AssignmentCheck,
     BerthConflictError,
     BerthWindow,
     assign_berth,
+    check_berth_assignment,
+    detect_schedule_overlaps,
     find_conflicting_windows,
+    vessels_conflict,
     windows_overlap,
 )
 
@@ -64,3 +68,66 @@ def test_back_to_back_windows_sharing_boundary_allowed() -> None:
     assert find_conflicting_windows([first], second) == []
     schedule = assign_berth([first], second)
     assert schedule == [first, second]
+
+
+def test_mixed_timezone_awareness_raises_value_error() -> None:
+    naive_start = datetime(2026, 12, 9, 8, 0)
+    aware_end = _utc(12)
+
+    with pytest.raises(ValueError, match="timezone-aware"):
+        BerthWindow("BERTH-1", "MV-ATLAS", naive_start, aware_end)
+
+
+def test_vessel_double_booking_across_berths_is_rejected() -> None:
+    existing = BerthWindow("BERTH-1", "MV-ATLAS", _utc(8), _utc(12))
+    candidate = BerthWindow("BERTH-2", "MV-ATLAS", _utc(10), _utc(14))
+
+    assert not windows_overlap(existing, candidate)
+    assert vessels_conflict(existing, candidate)
+    assert find_conflicting_windows([existing], candidate) == [existing]
+
+    check = check_berth_assignment([existing], candidate)
+    assert check == AssignmentCheck(
+        allowed=False,
+        conflicts=(existing,),
+        reason=check.reason,
+    )
+    assert check.reason is not None and "double-book" in check.reason
+
+    with pytest.raises(BerthConflictError, match="double-book"):
+        assign_berth([existing], candidate)
+
+
+def test_min_turnaround_buffer_enforced_when_configured() -> None:
+    first = BerthWindow("BERTH-3", "MV-ATLAS", _utc(8), _utc(12))
+    tight_next = BerthWindow("BERTH-3", "MV-BOREALIS", _utc(12, 15), _utc(15))
+    spaced_next = BerthWindow("BERTH-3", "MV-BOREALIS", _utc(12, 30), _utc(15))
+
+    buffer = timedelta(minutes=30)
+    assert windows_overlap(first, tight_next, min_turnaround=buffer)
+    assert not windows_overlap(first, spaced_next, min_turnaround=buffer)
+
+    check = check_berth_assignment([first], tight_next, min_turnaround=buffer)
+    assert not check.allowed
+    assert check.conflicts == (first,)
+
+    schedule = assign_berth([first], spaced_next, min_turnaround=buffer)
+    assert schedule == [first, spaced_next]
+
+
+def test_negative_min_turnaround_raises_value_error() -> None:
+    first = BerthWindow("BERTH-3", "MV-ATLAS", _utc(8), _utc(12))
+    second = BerthWindow("BERTH-3", "MV-BOREALIS", _utc(12), _utc(15))
+
+    with pytest.raises(ValueError, match="non-negative"):
+        windows_overlap(first, second, min_turnaround=timedelta(minutes=-5))
+
+
+def test_detect_schedule_overlaps_reports_berth_and_vessel_conflicts() -> None:
+    w1 = BerthWindow("BERTH-1", "MV-ATLAS", _utc(8), _utc(12))
+    w2 = BerthWindow("BERTH-1", "MV-CORAL", _utc(11), _utc(14))
+    w3 = BerthWindow("BERTH-2", "MV-ATLAS", _utc(10), _utc(13))
+    w4 = BerthWindow("BERTH-3", "MV-HORIZON", _utc(14), _utc(18))
+
+    overlaps = detect_schedule_overlaps([w1, w2, w3, w4])
+    assert overlaps == [(w1, w2), (w1, w3)]
