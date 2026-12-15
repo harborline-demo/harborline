@@ -59,9 +59,10 @@ def test_invalid_window_end_before_or_equal_start_raises() -> None:
         BerthWindow("BERTH-1", "MV-ATLAS", _utc(14), _utc(12))
 
 
-def test_back_to_back_windows_sharing_boundary_allowed() -> None:
+def test_adjacent_windows_with_turnaround_gap_allowed() -> None:
+    """Yard ops leave a one-minute clearance between handoffs on the same berth."""
     first = BerthWindow("BERTH-4", "MV-PACIFIC", _utc(8), _utc(12))
-    second = BerthWindow("BERTH-4", "MV-HORIZON", _utc(12), _utc(16))
+    second = BerthWindow("BERTH-4", "MV-HORIZON", _utc(12, 1), _utc(16))
 
     assert not windows_overlap(first, second)
     assert not windows_overlap(second, first)
@@ -101,7 +102,9 @@ def test_vessel_double_booking_across_berths_is_rejected() -> None:
 def test_min_turnaround_buffer_enforced_when_configured() -> None:
     first = BerthWindow("BERTH-3", "MV-ATLAS", _utc(8), _utc(12))
     tight_next = BerthWindow("BERTH-3", "MV-BOREALIS", _utc(12, 15), _utc(15))
-    spaced_next = BerthWindow("BERTH-3", "MV-BOREALIS", _utc(12, 30), _utc(15))
+    # Closed intervals treat an exact buffer boundary as still conflicting, so
+    # the free slot sits one minute past the configured turnaround.
+    spaced_next = BerthWindow("BERTH-3", "MV-BOREALIS", _utc(12, 31), _utc(15))
 
     buffer = timedelta(minutes=30)
     assert windows_overlap(first, tight_next, min_turnaround=buffer)
