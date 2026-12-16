@@ -48,11 +48,11 @@ def _time_ranges_overlap(
 ) -> bool:
     if min_turnaround < timedelta(0):
         raise ValueError("min_turnaround must be non-negative")
-    # Closed-interval comparison: windows that share an endpoint conflict.
-    # Matches how yard boards display reserved slots (inclusive start and end).
+    # Half-open [start, end): a window that ends at T does not occupy the berth
+    # at T, so the next vessel may start at T (or at T + min_turnaround).
     return (
-        first.start <= second.end + min_turnaround
-        and second.start <= first.end + min_turnaround
+        first.start < second.end + min_turnaround
+        and second.start < first.end + min_turnaround
     )
 
 
@@ -64,7 +64,7 @@ def windows_overlap(
 ) -> bool:
     """Return True if two berth windows on the same berth overlap in time.
 
-    Windows are treated as closed intervals ``[start, end]``. When
+    Windows are treated as half-open intervals ``[start, end)``. When
     ``min_turnaround`` is positive, windows separated by less than that
     duration are also treated as overlapping.
     """
