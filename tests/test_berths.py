@@ -14,7 +14,10 @@ from harborline.berths import (
     check_berth_assignment,
     detect_schedule_overlaps,
     find_conflicting_windows,
+    find_overdue_windows,
+    reconcile_overdue_windows,
     vessels_conflict,
+    window_is_overdue,
     windows_overlap,
 )
 
@@ -134,3 +137,56 @@ def test_detect_schedule_overlaps_reports_berth_and_vessel_conflicts() -> None:
 
     overlaps = detect_schedule_overlaps([w1, w2, w3, w4])
     assert overlaps == [(w1, w2), (w1, w3)]
+
+
+def test_window_is_overdue_at_scheduled_end() -> None:
+    window = BerthWindow("BERTH-4", "MV-PACIFIC", _utc(8), _utc(12))
+
+    assert not window_is_overdue(window, _utc(11, 59))
+    assert window_is_overdue(window, _utc(12))
+    assert window_is_overdue(window, _utc(13))
+
+
+def test_reconcile_drops_windows_that_slipped_past_due() -> None:
+    overdue = BerthWindow("BERTH-4", "MV-PACIFIC", _utc(8), _utc(12))
+    still_open = BerthWindow("BERTH-5", "MV-HORIZON", _utc(11), _utc(16))
+    upcoming = BerthWindow("BERTH-6", "MV-CORAL", _utc(14), _utc(18))
+    now = _utc(13)
+
+    assert find_overdue_windows([overdue, still_open, upcoming], now) == [overdue]
+    assert reconcile_overdue_windows([overdue, still_open, upcoming], now) == [
+        still_open,
+        upcoming,
+    ]
+
+
+def test_overdue_window_does_not_block_assignment_after_reconcile() -> None:
+    """A window that ended at noon must not hold BERTH-4 against a 12:15 arrival
+    when ops require a 30-minute turnaround and it is already 13:00.
+    """
+    stale = BerthWindow("BERTH-4", "MV-PACIFIC", _utc(8), _utc(12))
+    late_arrival = BerthWindow("BERTH-4", "MV-HORIZON", _utc(12, 15), _utc(16))
+    buffer = timedelta(minutes=30)
+    now = _utc(13)
+
+    assert windows_overlap(stale, late_arrival, min_turnaround=buffer)
+    assert find_conflicting_windows([stale], late_arrival, min_turnaround=buffer) == [
+        stale
+    ]
+    assert find_conflicting_windows(
+        [stale], late_arrival, min_turnaround=buffer, now=now
+    ) == []
+
+    check = check_berth_assignment(
+        [stale], late_arrival, min_turnaround=buffer, now=now
+    )
+    assert check.allowed
+
+    schedule = assign_berth([stale], late_arrival, min_turnaround=buffer, now=now)
+    assert schedule == [late_arrival]
+
+
+def test_overdue_check_rejects_mismatched_clock() -> None:
+    window = BerthWindow("BERTH-1", "MV-ATLAS", _utc(8), _utc(12))
+    with pytest.raises(ValueError, match="timezone-aware"):
+        window_is_overdue(window, datetime(2026, 12, 9, 13, 0))
