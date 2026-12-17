@@ -80,21 +80,71 @@ def vessels_conflict(first: BerthWindow, second: BerthWindow) -> bool:
     return _time_ranges_overlap(first, second)
 
 
+def _require_matching_clock(window: BerthWindow, now: datetime) -> None:
+    if (window.start.tzinfo is None) != (now.tzinfo is None):
+        raise ValueError(
+            "now must be timezone-aware when berth windows are timezone-aware, "
+            "and naive when berth windows are naive"
+        )
+
+
+def window_is_overdue(window: BerthWindow, now: datetime) -> bool:
+    """Return True when ``now`` is at or after the window's scheduled end.
+
+    Windows are half-open ``[start, end)``, so a vessel due to clear at ``end``
+    no longer occupies the berth at that instant.
+    """
+    _require_matching_clock(window, now)
+    return now >= window.end
+
+
+def find_overdue_windows(
+    windows: Iterable[BerthWindow],
+    now: datetime,
+) -> list[BerthWindow]:
+    """Return berth windows whose scheduled end has already slipped past ``now``."""
+    return [window for window in windows if window_is_overdue(window, now)]
+
+
+def reconcile_overdue_windows(
+    windows: Iterable[BerthWindow],
+    now: datetime,
+) -> list[BerthWindow]:
+    """Drop assignments whose window has ended so the berth can be reused.
+
+    Ops call this when a sailing slipped past its due time and the original
+    row is still on the board. Remaining windows keep their original order.
+    """
+    return [window for window in windows if not window_is_overdue(window, now)]
+
+
+def _active_windows(
+    windows: Iterable[BerthWindow],
+    now: datetime | None,
+) -> list[BerthWindow]:
+    items = list(windows)
+    if now is None:
+        return items
+    return reconcile_overdue_windows(items, now)
+
+
 def find_conflicting_windows(
     existing: Iterable[BerthWindow],
     candidate: BerthWindow,
     *,
     min_turnaround: timedelta = timedelta(0),
+    now: datetime | None = None,
 ) -> list[BerthWindow]:
     """Return all existing berth windows that conflict with ``candidate``.
 
     A conflict occurs when an existing window overlaps ``candidate`` on the same
     berth (respecting ``min_turnaround``) or schedules the same vessel during an
-    overlapping time range.
+    overlapping time range. When ``now`` is given, windows that have already
+    ended are reconciled away and cannot block the candidate.
     """
     return [
         window
-        for window in existing
+        for window in _active_windows(existing, now)
         if windows_overlap(window, candidate, min_turnaround=min_turnaround)
         or vessels_conflict(window, candidate)
     ]
@@ -105,10 +155,13 @@ def check_berth_assignment(
     candidate: BerthWindow,
     *,
     min_turnaround: timedelta = timedelta(0),
+    now: datetime | None = None,
 ) -> AssignmentCheck:
     """Run a non-raising pre-flight overlap check before assigning a vessel."""
     conflicts = tuple(
-        find_conflicting_windows(existing, candidate, min_turnaround=min_turnaround)
+        find_conflicting_windows(
+            existing, candidate, min_turnaround=min_turnaround, now=now
+        )
     )
     if not conflicts:
         return AssignmentCheck(allowed=True)
@@ -153,14 +206,18 @@ def assign_berth(
     candidate: BerthWindow,
     *,
     min_turnaround: timedelta = timedelta(0),
+    now: datetime | None = None,
 ) -> list[BerthWindow]:
     """Validate and append a candidate vessel assignment to the berth schedule.
 
     Raises ``BerthConflictError`` if ``candidate`` overlaps any existing window
-    on the same berth or double-books the same vessel.
+    on the same berth or double-books the same vessel. When ``now`` is given,
+    overdue windows are reconciled out of the returned schedule first.
     """
-    schedule = list(existing)
-    check = check_berth_assignment(schedule, candidate, min_turnaround=min_turnaround)
+    schedule = _active_windows(existing, now)
+    check = check_berth_assignment(
+        schedule, candidate, min_turnaround=min_turnaround, now=now
+    )
     if not check.allowed:
         raise BerthConflictError(check.reason or "berth window conflict")
     schedule.append(candidate)

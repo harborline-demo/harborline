@@ -4,7 +4,12 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from harborline.berths import BerthWindow, assign_berth, check_berth_assignment
+from harborline.berths import (
+    BerthWindow,
+    assign_berth,
+    check_berth_assignment,
+    reconcile_overdue_windows,
+)
 from harborline.carriers import carrier_status_url, lookup_carrier
 from harborline.statuses import normalize_carrier_status
 from harborline.webhooks import dedupe_webhook_events, timeline_statuses
@@ -108,9 +113,34 @@ def exercise_berth_window_assignment() -> None:
         )
 
 
+def exercise_overdue_berth_reconciliation() -> None:
+    """Release a berth whose previous window slipped past its due time."""
+    stale = BerthWindow(
+        berth_id="BERTH-4",
+        vessel_id="MV-PACIFIC",
+        start=datetime(2026, 12, 9, 8, 0, tzinfo=timezone.utc),
+        end=datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc),
+    )
+    now = datetime(2026, 12, 9, 13, 0, tzinfo=timezone.utc)
+    remaining = reconcile_overdue_windows([stale], now)
+    if remaining:
+        raise ValueError(f"expected overdue window to be reconciled away, got {remaining!r}")
+
+    arrival = BerthWindow(
+        berth_id="BERTH-4",
+        vessel_id="MV-HORIZON",
+        start=datetime(2026, 12, 9, 12, 15, tzinfo=timezone.utc),
+        end=datetime(2026, 12, 9, 16, 0, tzinfo=timezone.utc),
+    )
+    schedule = assign_berth([stale], arrival, now=now)
+    if schedule != [arrival]:
+        raise ValueError(f"expected reassignment after reconcile, got {schedule!r}")
+
+
 EXERCISES = [
     exercise_legacy_carrier_lookups,
     exercise_canonical_status_mapping,
     exercise_webhook_event_dedupe,
     exercise_berth_window_assignment,
+    exercise_overdue_berth_reconciliation,
 ]
