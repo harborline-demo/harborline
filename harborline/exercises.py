@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from harborline.berths import (
     BerthWindow,
@@ -11,6 +11,7 @@ from harborline.berths import (
     reconcile_overdue_windows,
 )
 from harborline.carriers import carrier_status_url, lookup_carrier
+from harborline.dwell import ContainerStay, dwell_hours, flag_over_free_time
 from harborline.statuses import normalize_carrier_status
 from harborline.webhooks import dedupe_webhook_events, timeline_statuses
 
@@ -137,10 +138,32 @@ def exercise_overdue_berth_reconciliation() -> None:
         raise ValueError(f"expected reassignment after reconcile, got {schedule!r}")
 
 
+def exercise_container_dwell_time() -> None:
+    """Drive the yard-board dwell path used to highlight demurrage risk."""
+    closed = ContainerStay(
+        container_id="HLCU1234567",
+        gate_in=datetime(2026, 12, 10, 8, 0, tzinfo=timezone.utc),
+        gate_out=datetime(2026, 12, 12, 8, 0, tzinfo=timezone.utc),
+    )
+    if dwell_hours(closed) != 48.0:
+        raise ValueError(f"expected 48h closed dwell, got {dwell_hours(closed)!r}")
+
+    open_stay = ContainerStay(
+        container_id="HLCU7654321",
+        gate_in=datetime(2026, 12, 8, 8, 0, tzinfo=timezone.utc),
+    )
+    as_of = datetime(2026, 12, 11, 8, 0, tzinfo=timezone.utc)
+    free_time = timedelta(hours=48)
+    flagged = flag_over_free_time([closed, open_stay], free_time, as_of=as_of)
+    if [stay.container_id for stay in flagged] != ["HLCU7654321"]:
+        raise ValueError(f"unexpected over-free-time containers: {flagged!r}")
+
+
 EXERCISES = [
     exercise_legacy_carrier_lookups,
     exercise_canonical_status_mapping,
     exercise_webhook_event_dedupe,
     exercise_berth_window_assignment,
     exercise_overdue_berth_reconciliation,
+    exercise_container_dwell_time,
 ]
