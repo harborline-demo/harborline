@@ -8,10 +8,14 @@ import pytest
 
 from harborline.dwell import (
     ContainerStay,
+    billable_dwell,
+    billable_hours,
     dwell_duration,
     dwell_hours,
     exceeds_free_time,
     flag_over_free_time,
+    remaining_free_hours,
+    remaining_free_time,
 )
 
 
@@ -77,3 +81,45 @@ def test_negative_free_time_rejected() -> None:
     stay = ContainerStay("CONT-10", _utc(10, 8), _utc(10, 10))
     with pytest.raises(ValueError, match="non-negative"):
         exceeds_free_time(stay, timedelta(hours=-1))
+    with pytest.raises(ValueError, match="non-negative"):
+        remaining_free_time(stay, timedelta(hours=-1))
+    with pytest.raises(ValueError, match="non-negative"):
+        billable_dwell(stay, timedelta(hours=-1))
+
+
+def test_remaining_free_time_counts_down_until_allowance_is_gone() -> None:
+    free = timedelta(hours=48)
+    under = ContainerStay("CONT-11", _utc(10, 8), _utc(11, 8))  # 24h
+    exact = ContainerStay("CONT-12", _utc(8, 8), _utc(10, 8))  # 48h
+    over = ContainerStay("CONT-13", _utc(8, 8), _utc(11, 8))  # 72h
+
+    assert remaining_free_time(under, free) == timedelta(hours=24)
+    assert remaining_free_hours(under, free) == 24.0
+    assert remaining_free_time(exact, free) == timedelta(0)
+    assert remaining_free_time(over, free) == timedelta(0)
+    assert not exceeds_free_time(exact, free)
+
+
+def test_billable_dwell_starts_only_after_free_time() -> None:
+    free = timedelta(hours=48)
+    under = ContainerStay("CONT-14", _utc(10, 8), _utc(11, 8))  # 24h
+    exact = ContainerStay("CONT-15", _utc(8, 8), _utc(10, 8))  # 48h
+    over = ContainerStay("CONT-16", _utc(8, 8), _utc(11, 8))  # 72h
+
+    assert billable_dwell(under, free) == timedelta(0)
+    assert billable_dwell(exact, free) == timedelta(0)
+    assert billable_dwell(over, free) == timedelta(hours=24)
+    assert billable_hours(over, free) == 24.0
+
+
+def test_open_stay_remaining_and_billable_require_as_of() -> None:
+    free = timedelta(hours=48)
+    stay = ContainerStay("CONT-17", _utc(8, 8))
+
+    with pytest.raises(ValueError, match="as_of is required"):
+        remaining_free_time(stay, free)
+    with pytest.raises(ValueError, match="as_of is required"):
+        billable_dwell(stay, free)
+
+    assert remaining_free_hours(stay, free, as_of=_utc(9, 8)) == 24.0
+    assert billable_hours(stay, free, as_of=_utc(11, 8)) == 24.0

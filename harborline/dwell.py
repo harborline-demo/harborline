@@ -88,3 +88,57 @@ def flag_over_free_time(
         for stay in stays
         if exceeds_free_time(stay, free_time, as_of=as_of)
     ]
+
+
+def _require_non_negative_free_time(free_time: timedelta) -> None:
+    if free_time < timedelta(0):
+        raise ValueError("free_time must be non-negative")
+
+
+def remaining_free_time(
+    stay: ContainerStay,
+    free_time: timedelta,
+    *,
+    as_of: datetime | None = None,
+) -> timedelta:
+    """Return unused free time remaining, or zero once the allowance is gone.
+
+    A stay whose dwell equals ``free_time`` has no remaining allowance and is
+    not yet billable, matching ``exceeds_free_time`` which treats equality as
+    still inside free time.
+    """
+    _require_non_negative_free_time(free_time)
+    remaining = free_time - dwell_duration(stay, as_of=as_of)
+    return remaining if remaining > timedelta(0) else timedelta(0)
+
+
+def remaining_free_hours(
+    stay: ContainerStay,
+    free_time: timedelta,
+    *,
+    as_of: datetime | None = None,
+) -> float:
+    """Return remaining free time in fractional hours for yard-board display."""
+    return remaining_free_time(stay, free_time, as_of=as_of).total_seconds() / 3600.0
+
+
+def billable_dwell(
+    stay: ContainerStay,
+    free_time: timedelta,
+    *,
+    as_of: datetime | None = None,
+) -> timedelta:
+    """Return dwell that has accrued after the free-time allowance is exhausted."""
+    _require_non_negative_free_time(free_time)
+    extra = dwell_duration(stay, as_of=as_of) - free_time
+    return extra if extra > timedelta(0) else timedelta(0)
+
+
+def billable_hours(
+    stay: ContainerStay,
+    free_time: timedelta,
+    *,
+    as_of: datetime | None = None,
+) -> float:
+    """Return billable dwell in fractional hours for demurrage-risk display."""
+    return billable_dwell(stay, free_time, as_of=as_of).total_seconds() / 3600.0
