@@ -11,7 +11,13 @@ from harborline.berths import (
     reconcile_overdue_windows,
 )
 from harborline.carriers import carrier_status_url, lookup_carrier
-from harborline.dwell import ContainerStay, dwell_hours, flag_over_free_time
+from harborline.dwell import (
+    ContainerStay,
+    billable_hours,
+    dwell_hours,
+    flag_over_free_time,
+    remaining_free_hours,
+)
 from harborline.statuses import normalize_carrier_status
 from harborline.webhooks import dedupe_webhook_events, timeline_statuses
 
@@ -159,6 +165,39 @@ def exercise_container_dwell_time() -> None:
         raise ValueError(f"unexpected over-free-time containers: {flagged!r}")
 
 
+def exercise_remaining_free_time_and_billable_dwell() -> None:
+    """Drive the yard-board path that shows remaining free time and billed hours."""
+    free_time = timedelta(hours=48)
+    still_free = ContainerStay(
+        container_id="HLCU1234567",
+        gate_in=datetime(2026, 12, 10, 8, 0, tzinfo=timezone.utc),
+        gate_out=datetime(2026, 12, 11, 8, 0, tzinfo=timezone.utc),
+    )
+    if remaining_free_hours(still_free, free_time) != 24.0:
+        raise ValueError(
+            f"expected 24h remaining free time, got {remaining_free_hours(still_free, free_time)!r}"
+        )
+    if billable_hours(still_free, free_time) != 0.0:
+        raise ValueError(
+            f"expected no billable hours inside free time, got {billable_hours(still_free, free_time)!r}"
+        )
+
+    overdue = ContainerStay(
+        container_id="HLCU7654321",
+        gate_in=datetime(2026, 12, 8, 8, 0, tzinfo=timezone.utc),
+    )
+    as_of = datetime(2026, 12, 11, 8, 0, tzinfo=timezone.utc)
+    if remaining_free_hours(overdue, free_time, as_of=as_of) != 0.0:
+        raise ValueError(
+            f"expected remaining free time to be exhausted, got "
+            f"{remaining_free_hours(overdue, free_time, as_of=as_of)!r}"
+        )
+    if billable_hours(overdue, free_time, as_of=as_of) != 24.0:
+        raise ValueError(
+            f"expected 24h billable dwell, got {billable_hours(overdue, free_time, as_of=as_of)!r}"
+        )
+
+
 EXERCISES = [
     exercise_legacy_carrier_lookups,
     exercise_canonical_status_mapping,
@@ -166,4 +205,5 @@ EXERCISES = [
     exercise_berth_window_assignment,
     exercise_overdue_berth_reconciliation,
     exercise_container_dwell_time,
+    exercise_remaining_free_time_and_billable_dwell,
 ]
