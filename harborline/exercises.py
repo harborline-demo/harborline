@@ -11,6 +11,7 @@ from harborline.berths import (
     reconcile_overdue_windows,
 )
 from harborline.carriers import carrier_status_url, lookup_carrier
+from harborline.demurrage import DemurrageTariff, billable_days, estimate_demurrage
 from harborline.dwell import (
     ContainerStay,
     billable_hours,
@@ -198,6 +199,42 @@ def exercise_remaining_free_time_and_billable_dwell() -> None:
         )
 
 
+def exercise_demurrage_estimate() -> None:
+    """Drive the yard-board path that estimates demurrage from billed dwell.
+
+    Terminals bill a started 24-hour period once free time is gone. A
+    container that is only a few hours past free time still accrues one
+    day's rate on the board.
+    """
+    free_time = timedelta(hours=48)
+    tariff = DemurrageTariff(daily_rate=150.0, currency="USD")
+
+    still_free = ContainerStay(
+        container_id="HLCU1234567",
+        gate_in=datetime(2026, 12, 10, 8, 0, tzinfo=timezone.utc),
+        gate_out=datetime(2026, 12, 11, 8, 0, tzinfo=timezone.utc),
+    )
+    inside = estimate_demurrage(still_free, free_time, tariff)
+    if inside.amount != 0.0 or inside.billable_days != 0:
+        raise ValueError(f"expected no demurrage inside free time, got {inside!r}")
+
+    started_day = ContainerStay(
+        container_id="HLCU7654321",
+        gate_in=datetime(2026, 12, 8, 8, 0, tzinfo=timezone.utc),
+    )
+    as_of = datetime(2026, 12, 10, 12, 0, tzinfo=timezone.utc)
+    days = billable_days(started_day, free_time, as_of=as_of)
+    if days != 1:
+        raise ValueError(
+            f"expected 1 started billable day after free time, got {days!r}"
+        )
+    estimate = estimate_demurrage(started_day, free_time, tariff, as_of=as_of)
+    if estimate.amount != 150.0 or estimate.currency != "USD":
+        raise ValueError(
+            f"expected $150.00 USD demurrage for a started billable day, got {estimate!r}"
+        )
+
+
 EXERCISES = [
     exercise_legacy_carrier_lookups,
     exercise_canonical_status_mapping,
@@ -206,4 +243,5 @@ EXERCISES = [
     exercise_overdue_berth_reconciliation,
     exercise_container_dwell_time,
     exercise_remaining_free_time_and_billable_dwell,
+    exercise_demurrage_estimate,
 ]
