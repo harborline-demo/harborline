@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from math import ceil
 
 from harborline.dwell import ContainerStay, billable_hours
 
@@ -48,7 +49,7 @@ def billable_days(
     hours = billable_hours(stay, free_time, as_of=as_of)
     if hours <= 0:
         return 0
-    return int(hours // 24)
+    return ceil(hours / 24)
 
 
 def estimate_demurrage(
