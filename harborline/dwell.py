@@ -142,3 +142,47 @@ def billable_hours(
 ) -> float:
     """Return billable dwell in fractional hours for demurrage-risk display."""
     return billable_dwell(stay, free_time, as_of=as_of).total_seconds() / 3600.0
+
+
+def _require_non_negative_warning_window(warning_window: timedelta) -> None:
+    if warning_window < timedelta(0):
+        raise ValueError("warning_window must be non-negative")
+
+
+def approaching_free_time_expiry(
+    stay: ContainerStay,
+    free_time: timedelta,
+    warning_window: timedelta,
+    *,
+    as_of: datetime | None = None,
+) -> bool:
+    """Return True when a stay is still inside free time but close to expiry.
+
+    A container with remaining free time at or below ``warning_window`` is
+    flagged so dispatch can book a pickup before demurrage starts. Equality
+    of dwell to ``free_time`` still counts as approaching: remaining time is
+    zero, but the stay is not yet billable. Stays that have already gone past
+    free time belong on the over-free-time list instead.
+    """
+    _require_non_negative_free_time(free_time)
+    _require_non_negative_warning_window(warning_window)
+    if exceeds_free_time(stay, free_time, as_of=as_of):
+        return False
+    return remaining_free_time(stay, free_time, as_of=as_of) <= warning_window
+
+
+def flag_approaching_free_time_expiry(
+    stays: Iterable[ContainerStay],
+    free_time: timedelta,
+    warning_window: timedelta,
+    *,
+    as_of: datetime | None = None,
+) -> list[ContainerStay]:
+    """Return stays approaching free-time expiry, preserving input order."""
+    return [
+        stay
+        for stay in stays
+        if approaching_free_time_expiry(
+            stay, free_time, warning_window, as_of=as_of
+        )
+    ]
