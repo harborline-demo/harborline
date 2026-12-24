@@ -16,6 +16,7 @@ from harborline.dwell import (
     ContainerStay,
     billable_hours,
     dwell_hours,
+    flag_approaching_free_time_expiry,
     flag_over_free_time,
     remaining_free_hours,
 )
@@ -235,6 +236,36 @@ def exercise_demurrage_estimate() -> None:
         )
 
 
+def exercise_approaching_free_time_expiry() -> None:
+    """Drive the yard-board path that warns before free time is exhausted."""
+    free_time = timedelta(hours=48)
+    warning_window = timedelta(hours=12)
+
+    plenty = ContainerStay(
+        container_id="HLCU1234567",
+        gate_in=datetime(2026, 12, 10, 8, 0, tzinfo=timezone.utc),
+        gate_out=datetime(2026, 12, 11, 8, 0, tzinfo=timezone.utc),
+    )
+    approaching = ContainerStay(
+        container_id="HLCU7654321",
+        gate_in=datetime(2026, 12, 9, 8, 0, tzinfo=timezone.utc),
+        gate_out=datetime(2026, 12, 11, 4, 0, tzinfo=timezone.utc),
+    )
+    overdue = ContainerStay(
+        container_id="HLCU0000001",
+        gate_in=datetime(2026, 12, 8, 8, 0, tzinfo=timezone.utc),
+    )
+    as_of = datetime(2026, 12, 11, 8, 0, tzinfo=timezone.utc)
+    flagged = flag_approaching_free_time_expiry(
+        [plenty, approaching, overdue],
+        free_time,
+        warning_window,
+        as_of=as_of,
+    )
+    if [stay.container_id for stay in flagged] != ["HLCU7654321"]:
+        raise ValueError(f"unexpected approaching free-time containers: {flagged!r}")
+
+
 EXERCISES = [
     exercise_legacy_carrier_lookups,
     exercise_canonical_status_mapping,
@@ -244,4 +275,5 @@ EXERCISES = [
     exercise_container_dwell_time,
     exercise_remaining_free_time_and_billable_dwell,
     exercise_demurrage_estimate,
+    exercise_approaching_free_time_expiry,
 ]

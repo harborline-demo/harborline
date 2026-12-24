@@ -8,11 +8,13 @@ import pytest
 
 from harborline.dwell import (
     ContainerStay,
+    approaching_free_time_expiry,
     billable_dwell,
     billable_hours,
     dwell_duration,
     dwell_hours,
     exceeds_free_time,
+    flag_approaching_free_time_expiry,
     flag_over_free_time,
     remaining_free_hours,
     remaining_free_time,
@@ -123,3 +125,61 @@ def test_open_stay_remaining_and_billable_require_as_of() -> None:
 
     assert remaining_free_hours(stay, free, as_of=_utc(9, 8)) == 24.0
     assert billable_hours(stay, free, as_of=_utc(11, 8)) == 24.0
+
+
+def test_approaching_when_remaining_free_time_is_inside_warning_window() -> None:
+    free = timedelta(hours=48)
+    window = timedelta(hours=12)
+    plenty = ContainerStay("CONT-18", _utc(10, 8), _utc(11, 8))  # 24h dwell, 24h left
+    approaching = ContainerStay("CONT-19", _utc(9, 8), _utc(11, 4))  # 44h dwell, 4h left
+    exact_window = ContainerStay("CONT-20", _utc(9, 8), _utc(10, 20))  # 36h dwell, 12h left
+
+    assert not approaching_free_time_expiry(plenty, free, window)
+    assert approaching_free_time_expiry(approaching, free, window)
+    assert approaching_free_time_expiry(exact_window, free, window)
+
+
+def test_free_time_equality_is_approaching_but_not_yet_over() -> None:
+    free = timedelta(hours=48)
+    window = timedelta(hours=12)
+    exact = ContainerStay("CONT-21", _utc(8, 8), _utc(10, 8))  # 48h dwell
+
+    assert remaining_free_time(exact, free) == timedelta(0)
+    assert not exceeds_free_time(exact, free)
+    assert approaching_free_time_expiry(exact, free, window)
+
+
+def test_already_past_free_time_is_not_on_the_approaching_list() -> None:
+    free = timedelta(hours=48)
+    window = timedelta(hours=12)
+    over = ContainerStay("CONT-22", _utc(8, 8), _utc(11, 8))  # 72h dwell
+
+    assert exceeds_free_time(over, free)
+    assert not approaching_free_time_expiry(over, free, window)
+
+
+def test_flag_approaching_preserves_order_and_skips_overdue() -> None:
+    free = timedelta(hours=48)
+    window = timedelta(hours=12)
+    plenty = ContainerStay("CONT-23", _utc(10, 8), _utc(11, 8))
+    approaching = ContainerStay("CONT-24", _utc(9, 8), _utc(11, 4))
+    overdue = ContainerStay("CONT-25", _utc(8, 8))
+    open_approaching = ContainerStay("CONT-26", _utc(9, 10))
+
+    flagged = flag_approaching_free_time_expiry(
+        [plenty, approaching, overdue, open_approaching],
+        free,
+        window,
+        as_of=_utc(11, 8),
+    )
+    assert [stay.container_id for stay in flagged] == ["CONT-24", "CONT-26"]
+
+
+def test_negative_warning_window_rejected() -> None:
+    stay = ContainerStay("CONT-27", _utc(10, 8), _utc(10, 10))
+    with pytest.raises(ValueError, match="non-negative"):
+        approaching_free_time_expiry(stay, timedelta(hours=48), timedelta(hours=-1))
+    with pytest.raises(ValueError, match="non-negative"):
+        flag_approaching_free_time_expiry(
+            [stay], timedelta(hours=48), timedelta(hours=-1)
+        )
