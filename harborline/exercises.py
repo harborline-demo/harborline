@@ -22,6 +22,7 @@ from harborline.dwell import (
 )
 from harborline.statuses import normalize_carrier_status
 from harborline.webhooks import dedupe_webhook_events, timeline_statuses
+from harborline.yardboard import build_yard_board
 
 
 def exercise_legacy_carrier_lookups() -> None:
@@ -266,6 +267,61 @@ def exercise_approaching_free_time_expiry() -> None:
         raise ValueError(f"unexpected approaching free-time containers: {flagged!r}")
 
 
+def exercise_yard_board_free_time_lanes() -> None:
+    """Drive the yard-board snapshot used to sort containers into free-time lanes.
+
+    A stay whose dwell equals the free-time allowance has zero remaining hours
+    and is not yet billable, so the board should keep it on the approaching
+    lane rather than treating it as overdue.
+    """
+    free_time = timedelta(hours=48)
+    warning_window = timedelta(hours=12)
+    tariff = DemurrageTariff(daily_rate=150.0, currency="USD")
+
+    plenty = ContainerStay(
+        container_id="HLCU1234567",
+        gate_in=datetime(2026, 12, 10, 8, 0, tzinfo=timezone.utc),
+        gate_out=datetime(2026, 12, 11, 8, 0, tzinfo=timezone.utc),
+    )
+    approaching = ContainerStay(
+        container_id="HLCU7654321",
+        gate_in=datetime(2026, 12, 9, 8, 0, tzinfo=timezone.utc),
+        gate_out=datetime(2026, 12, 11, 4, 0, tzinfo=timezone.utc),
+    )
+    exact = ContainerStay(
+        container_id="HLCU5555555",
+        gate_in=datetime(2026, 12, 8, 8, 0, tzinfo=timezone.utc),
+        gate_out=datetime(2026, 12, 10, 8, 0, tzinfo=timezone.utc),
+    )
+    overdue = ContainerStay(
+        container_id="HLCU0000001",
+        gate_in=datetime(2026, 12, 8, 8, 0, tzinfo=timezone.utc),
+    )
+    as_of = datetime(2026, 12, 11, 8, 0, tzinfo=timezone.utc)
+    rows = build_yard_board(
+        [plenty, approaching, exact, overdue],
+        free_time,
+        warning_window,
+        tariff,
+        as_of=as_of,
+    )
+    expected = {
+        "HLCU1234567": "inside",
+        "HLCU7654321": "approaching",
+        "HLCU5555555": "approaching",
+        "HLCU0000001": "overdue",
+    }
+    got = {row.container_id: row.lane for row in rows}
+    if got != expected:
+        raise ValueError(f"yard board lane mismatch: expected {expected!r}, got {got!r}")
+    exact_row = next(row for row in rows if row.container_id == "HLCU5555555")
+    if exact_row.remaining_free_hours != 0.0 or exact_row.demurrage_amount != 0.0:
+        raise ValueError(
+            f"expected exact free-time stay to show 0h remaining and $0 demurrage, "
+            f"got {exact_row!r}"
+        )
+
+
 EXERCISES = [
     exercise_legacy_carrier_lookups,
     exercise_canonical_status_mapping,
@@ -276,4 +332,5 @@ EXERCISES = [
     exercise_remaining_free_time_and_billable_dwell,
     exercise_demurrage_estimate,
     exercise_approaching_free_time_expiry,
+    exercise_yard_board_free_time_lanes,
 ]
