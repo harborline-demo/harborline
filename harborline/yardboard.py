@@ -16,7 +16,7 @@ from harborline.demurrage import DemurrageTariff, estimate_demurrage
 from harborline.dwell import (
     ContainerStay,
     approaching_free_time_expiry,
-    dwell_duration,
+    exceeds_free_time,
     remaining_free_hours,
 )
 
@@ -65,10 +65,7 @@ def classify_free_time_lane(
     """
     _require_non_negative_free_time(free_time)
     _require_non_negative_warning_window(warning_window)
-    # Treat a stay that has used the full allowance as overdue so the board
-    # can highlight it before the next clock tick. Remaining free time is
-    # already zero at that instant.
-    if dwell_duration(stay, as_of=as_of) >= free_time:
+    if exceeds_free_time(stay, free_time, as_of=as_of):
         return LANE_OVERDUE
     if approaching_free_time_expiry(
         stay, free_time, warning_window, as_of=as_of
