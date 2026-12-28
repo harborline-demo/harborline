@@ -41,6 +41,22 @@ def test_dwell_past_free_time_lands_on_the_overdue_lane() -> None:
     assert classify_free_time_lane(stay, FREE, WINDOW) == LANE_OVERDUE
 
 
+def test_dwell_equal_to_free_time_is_approaching_not_overdue() -> None:
+    """Exact expiry still has zero remaining hours and is not yet billable."""
+    stay = ContainerStay("HLCU5555555", _utc(8, 8), _utc(10, 8))  # 48h dwell
+    assert classify_free_time_lane(stay, FREE, WINDOW) == LANE_APPROACHING
+    rows = build_yard_board([stay], FREE, WINDOW, TARIFF)
+    assert rows[0].lane == LANE_APPROACHING
+    assert rows[0].remaining_free_hours == 0.0
+    assert rows[0].demurrage_amount == 0.0
+
+
+def test_open_stay_at_exact_free_time_expiry_is_approaching() -> None:
+    stay = ContainerStay("HLCU5555555", _utc(8, 8))
+    as_of = _utc(10, 8)  # exactly 48h dwell
+    assert classify_free_time_lane(stay, FREE, WINDOW, as_of=as_of) == LANE_APPROACHING
+
+
 def test_open_stay_requires_as_of() -> None:
     stay = ContainerStay("HLCU7654321", _utc(8, 8))
     with pytest.raises(ValueError, match="as_of is required"):
