@@ -22,7 +22,7 @@ from harborline.dwell import (
 )
 from harborline.statuses import normalize_carrier_status
 from harborline.webhooks import dedupe_webhook_events, timeline_statuses
-from harborline.yardboard import build_yard_board
+from harborline.yardboard import build_ranked_yard_board, build_yard_board
 
 
 def exercise_legacy_carrier_lookups() -> None:
@@ -322,6 +322,75 @@ def exercise_yard_board_free_time_lanes() -> None:
         )
 
 
+def exercise_ranked_yard_board() -> None:
+    """Drive the dispatch ranking used when the morning yard board is posted.
+
+    Overdue stays with the highest demurrage come first, then approaching
+    stays with the least remaining free time, then stays still inside the
+    allowance. Ranking must not change lane assignment or billed amounts.
+    """
+    free_time = timedelta(hours=48)
+    warning_window = timedelta(hours=12)
+    tariff = DemurrageTariff(daily_rate=150.0, currency="USD")
+
+    plenty = ContainerStay(
+        container_id="HLCU1234567",
+        gate_in=datetime(2026, 12, 10, 8, 0, tzinfo=timezone.utc),
+        gate_out=datetime(2026, 12, 11, 8, 0, tzinfo=timezone.utc),
+    )
+    approaching = ContainerStay(
+        container_id="HLCU7654321",
+        gate_in=datetime(2026, 12, 9, 8, 0, tzinfo=timezone.utc),
+        gate_out=datetime(2026, 12, 11, 4, 0, tzinfo=timezone.utc),
+    )
+    exact = ContainerStay(
+        container_id="HLCU5555555",
+        gate_in=datetime(2026, 12, 8, 8, 0, tzinfo=timezone.utc),
+        gate_out=datetime(2026, 12, 10, 8, 0, tzinfo=timezone.utc),
+    )
+    overdue_one_day = ContainerStay(
+        container_id="HLCU0000001",
+        gate_in=datetime(2026, 12, 8, 8, 0, tzinfo=timezone.utc),
+    )
+    overdue_two_days = ContainerStay(
+        container_id="HLCU9999999",
+        gate_in=datetime(2026, 12, 7, 8, 0, tzinfo=timezone.utc),
+    )
+    as_of = datetime(2026, 12, 11, 8, 0, tzinfo=timezone.utc)
+    stays = [plenty, approaching, exact, overdue_one_day, overdue_two_days]
+    ranked = build_ranked_yard_board(
+        stays,
+        free_time,
+        warning_window,
+        tariff,
+        as_of=as_of,
+    )
+    expected_ids = [
+        "HLCU9999999",
+        "HLCU0000001",
+        "HLCU5555555",
+        "HLCU7654321",
+        "HLCU1234567",
+    ]
+    got_ids = [row.container_id for row in ranked]
+    if got_ids != expected_ids:
+        raise ValueError(
+            f"ranked yard board order mismatch: expected {expected_ids!r}, got {got_ids!r}"
+        )
+    if ranked[0].demurrage_amount != 300.0 or ranked[1].demurrage_amount != 150.0:
+        raise ValueError(
+            f"expected overdue demurrage 300 then 150, got "
+            f"{[row.demurrage_amount for row in ranked[:2]]!r}"
+        )
+    snapshot = build_yard_board(
+        stays, free_time, warning_window, tariff, as_of=as_of
+    )
+    if {row.container_id: row for row in ranked} != {
+        row.container_id: row for row in snapshot
+    }:
+        raise ValueError("ranking changed yard-board row values")
+
+
 EXERCISES = [
     exercise_legacy_carrier_lookups,
     exercise_canonical_status_mapping,
@@ -333,4 +402,5 @@ EXERCISES = [
     exercise_demurrage_estimate,
     exercise_approaching_free_time_expiry,
     exercise_yard_board_free_time_lanes,
+    exercise_ranked_yard_board,
 ]
