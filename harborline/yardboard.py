@@ -1,7 +1,7 @@
 """Yard-board snapshot that classifies stays into free-time lanes.
 
-Dispatch works a single sorted board: containers still inside free time,
-those approaching expiry, and those already overdue. Each row carries the
+Dispatch works a single ranked board: overdue containers first, then those
+approaching expiry, then stays still inside free time. Each row carries the
 remaining allowance and the current demurrage estimate so the lanes can
 render without a second pass over the dwell helpers.
 """
@@ -25,6 +25,13 @@ YardLane = Literal["inside", "approaching", "overdue"]
 LANE_INSIDE: YardLane = "inside"
 LANE_APPROACHING: YardLane = "approaching"
 LANE_OVERDUE: YardLane = "overdue"
+
+# Lower rank is more urgent on the morning dispatch board.
+_LANE_URGENCY: dict[YardLane, int] = {
+    LANE_OVERDUE: 0,
+    LANE_APPROACHING: 1,
+    LANE_INSIDE: 2,
+}
 
 
 @dataclass(frozen=True)
@@ -101,3 +108,44 @@ def build_yard_board(
             )
         )
     return rows
+
+
+def _dispatch_sort_key(row: YardBoardRow) -> tuple[int, float, float, str]:
+    """Return the dispatch ranking key for a yard-board row.
+
+    Overdue rows with a higher demurrage amount come first. Approaching and
+    inside rows with fewer remaining free hours come first. Container id is
+    the final tie-break so a refresh does not reshuffle equal rows.
+    """
+    try:
+        lane_rank = _LANE_URGENCY[row.lane]
+    except KeyError as exc:
+        raise ValueError(f"unknown yard-board lane {row.lane!r}") from exc
+    if row.lane == LANE_OVERDUE:
+        return (lane_rank, -row.demurrage_amount, 0.0, row.container_id)
+    return (lane_rank, 0.0, row.remaining_free_hours, row.container_id)
+
+
+def sort_yard_board(rows: Iterable[YardBoardRow]) -> list[YardBoardRow]:
+    """Return ``rows`` ranked for dispatch without mutating the input."""
+    return sorted(rows, key=_dispatch_sort_key)
+
+
+def build_ranked_yard_board(
+    stays: Iterable[ContainerStay],
+    free_time: timedelta,
+    warning_window: timedelta,
+    tariff: DemurrageTariff,
+    *,
+    as_of: datetime | None = None,
+) -> list[YardBoardRow]:
+    """Build yard-board rows and rank them for the morning dispatch board."""
+    return sort_yard_board(
+        build_yard_board(
+            stays,
+            free_time,
+            warning_window,
+            tariff,
+            as_of=as_of,
+        )
+    )
