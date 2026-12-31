@@ -45,20 +45,33 @@ def test_dwell_past_free_time_lands_on_the_overdue_lane() -> None:
     assert classify_free_time_lane(stay, FREE, WINDOW) == LANE_OVERDUE
 
 
-def test_dwell_equal_to_free_time_is_overdue_once_allowance_is_used() -> None:
-    """Exact expiry has zero remaining hours, so the row is ready for dispatch."""
+def test_dwell_equal_to_free_time_is_approaching_not_overdue() -> None:
+    """Exact expiry still has zero remaining hours and is not yet billable."""
     stay = ContainerStay("HLCU5555555", _utc(8, 8), _utc(10, 8))  # 48h dwell
-    assert classify_free_time_lane(stay, FREE, WINDOW) == LANE_OVERDUE
+    assert classify_free_time_lane(stay, FREE, WINDOW) == LANE_APPROACHING
     rows = build_yard_board([stay], FREE, WINDOW, TARIFF)
-    assert rows[0].lane == LANE_OVERDUE
+    assert rows[0].lane == LANE_APPROACHING
     assert rows[0].remaining_free_hours == 0.0
     assert rows[0].demurrage_amount == 0.0
 
 
-def test_open_stay_at_exact_free_time_expiry_is_overdue() -> None:
+def test_open_stay_at_exact_free_time_expiry_is_approaching() -> None:
     stay = ContainerStay("HLCU5555555", _utc(8, 8))
     as_of = _utc(10, 8)  # exactly 48h dwell
-    assert classify_free_time_lane(stay, FREE, WINDOW, as_of=as_of) == LANE_OVERDUE
+    assert classify_free_time_lane(stay, FREE, WINDOW, as_of=as_of) == LANE_APPROACHING
+
+
+def test_exact_expiry_stays_approaching_until_dwell_exceeds_free_time() -> None:
+    """A stay that has used the full allowance is not overdue until dwell ticks past it."""
+    stay = ContainerStay("HLCU5555555", _utc(8, 8))
+    expiry = _utc(10, 8)  # exactly 48h dwell
+    just_after = expiry + timedelta(minutes=1)
+    assert classify_free_time_lane(stay, FREE, WINDOW, as_of=expiry) == LANE_APPROACHING
+    assert classify_free_time_lane(stay, FREE, WINDOW, as_of=just_after) == LANE_OVERDUE
+    rows = build_yard_board([stay], FREE, WINDOW, TARIFF, as_of=expiry)
+    assert rows[0].lane == LANE_APPROACHING
+    assert rows[0].remaining_free_hours == 0.0
+    assert rows[0].demurrage_amount == 0.0
 
 
 def test_open_stay_requires_as_of() -> None:
@@ -257,6 +270,6 @@ def test_ranked_builder_orders_dispatch_without_changing_snapshot_values() -> No
     }
     assert ranked[0].demurrage_amount == 300.0
     assert ranked[1].demurrage_amount == 150.0
-    assert ranked[2].lane == LANE_OVERDUE
+    assert ranked[2].lane == LANE_APPROACHING
     assert ranked[2].remaining_free_hours == 0.0
     assert ranked[2].demurrage_amount == 0.0

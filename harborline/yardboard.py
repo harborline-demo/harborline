@@ -16,7 +16,7 @@ from harborline.demurrage import DemurrageTariff, estimate_demurrage
 from harborline.dwell import (
     ContainerStay,
     approaching_free_time_expiry,
-    dwell_duration,
+    exceeds_free_time,
     remaining_free_hours,
 )
 
@@ -64,16 +64,15 @@ def classify_free_time_lane(
 ) -> YardLane:
     """Return the yard-board lane for ``stay``.
 
-    Overdue stays have used the full free-time allowance. Approaching stays
+    Overdue stays have burned past the free-time allowance. Approaching stays
     are still inside free time but have remaining allowance at or below
-    ``warning_window``. Once remaining free time is already zero the row is
-    treated as overdue so dispatch can work it immediately, even if
-    demurrage has not started yet.
+    ``warning_window``. Equality of dwell to ``free_time`` is still inside
+    free time: remaining hours are zero, demurrage has not started, and the
+    row belongs on the approaching lane rather than overdue.
     """
     _require_non_negative_free_time(free_time)
     _require_non_negative_warning_window(warning_window)
-    # Remaining free time is already zero once dwell meets the allowance.
-    if dwell_duration(stay, as_of=as_of) >= free_time:
+    if exceeds_free_time(stay, free_time, as_of=as_of):
         return LANE_OVERDUE
     if approaching_free_time_expiry(
         stay, free_time, warning_window, as_of=as_of
